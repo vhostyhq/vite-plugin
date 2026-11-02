@@ -1,7 +1,8 @@
 name: Publish
 
 # Push a tag like v0.1.1 to publish that version to npm.
-# Needs an NPM_TOKEN repository secret (an npm automation token).
+# Authenticates via npm trusted publishing (OIDC), so no token is needed.
+# Prerelease versions (e.g. v0.1.1-beta.0) go to the `next` dist-tag.
 
 on:
   push:
@@ -9,7 +10,7 @@ on:
 
 permissions:
   contents: read
-  id-token: write # npm provenance
+  id-token: write # npm trusted publishing + provenance
 
 jobs:
   publish:
@@ -21,6 +22,8 @@ jobs:
           node-version: 22
           registry-url: https://registry.npmjs.org
           cache: npm
+      # Trusted publishing needs npm >= 11.5.1
+      - run: npm install -g npm@latest
       - run: npm ci
       - name: Check the tag matches package.json
         run: |
@@ -28,6 +31,10 @@ jobs:
             echo "Tag $GITHUB_REF_NAME doesn't match package.json version"; exit 1
           fi
       - run: npm run typecheck && npm test && npm run build
-      - run: npm publish --provenance --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      - name: Publish
+        run: |
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            npm publish --access public --tag next
+          else
+            npm publish --access public
+          fi
