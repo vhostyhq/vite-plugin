@@ -1,6 +1,6 @@
 {
   "name": "@vhosty/vite-plugin",
-  "version": "0.1.1-beta.0",
+  "version": "0.1.1",
   "description": "Serve the Vite dev server through vhosty: HTTPS and hot reload at https://<port>.<your-domain> over your tailnet",
   "keywords": [
     "vite",
