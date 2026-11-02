@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="https://github.com/vhostyhq/.profile/blob/main/profile/vhosty-wordmark.svg" alt="vhosty" width="320">
+</p>
+
 # @vhosty/vite-plugin
 
 Runs your Vite dev server through [vhosty](https://github.com/vhostyhq/vhosty), with
