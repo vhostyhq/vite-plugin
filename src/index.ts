@@ -1,6 +1,12 @@
 import { resolve } from 'node:path';
 import { loadEnv, type Plugin } from 'vite';
-import { corsOrigin, findFreePort, removeStaleFontsManifest, resolveDomain } from './utils.js';
+import { corsOrigin, removeStaleFontsManifest, reserveFreePort, resolveDomain } from './utils.js';
+
+/*
+ * Give up a reservation after this long if the server never starts listening,
+ * e.g. when a tool only resolves the Vite config.
+ */
+const RESERVATION_TIMEOUT = 60_000;
 
 export interface VhostyOptions {
     /**
@@ -28,6 +34,7 @@ export interface VhostyOptions {
  */
 export default function vhosty(options: VhostyOptions = {}): Plugin {
     let url: string | undefined;
+    let releasePort: (() => Promise<void>) | undefined;
 
     return {
         name: 'vhosty',
@@ -47,7 +54,11 @@ export default function vhosty(options: VhostyOptions = {}): Plugin {
                 return;
             }
 
-            const port = await findFreePort(options.port ?? userConfig.server?.port ?? 5173);
+            await releasePort?.();
+            const { port, release } = await reserveFreePort(options.port ?? userConfig.server?.port ?? 5173);
+            releasePort = release;
+            setTimeout(release, RESERVATION_TIMEOUT).unref();
+
             const host = `${port}.${domain}`;
             url = `https://${host}`;
 
@@ -74,6 +85,14 @@ export default function vhosty(options: VhostyOptions = {}): Plugin {
         configureServer(server) {
             if (!url) {
                 return;
+            }
+
+            // Vite holds the port itself once it's listening. In middleware
+            // mode there's no server, so nothing will bind it.
+            if (server.httpServer) {
+                server.httpServer.once('listening', () => releasePort?.());
+            } else {
+                releasePort?.();
             }
 
             const printUrls = server.printUrls.bind(server);

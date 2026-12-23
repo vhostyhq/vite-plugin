@@ -47,7 +47,9 @@ When the dev server starts (`vite` / `npm run dev`, but not `build` or `preview`
 machine with a vhosty domain, the plugin:
 
 - **Picks a free port** starting at `server.port` (default 5173). It checks both `127.0.0.1`
-  and `::1`, so it never lands on a port another dev server holds over IPv6.
+  and `::1`, so it never lands on a port another dev server holds over IPv6. Until Vite is
+  listening, it reserves the port by binding the same number over UDP on `127.0.0.1`, so
+  projects started at the same moment get different ports.
 - **Points Vite at `https://<port>.<domain>`:** `server.origin`, HMR over a secure
   WebSocket on port 443, and `allowedHosts` for that hostname.
 - **Binds to `127.0.0.1` only.** vhosty's Caddy is the way in, so the dev server isn't
