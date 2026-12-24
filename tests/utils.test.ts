@@ -10,6 +10,7 @@ import {
     normalizeDomain,
     readConfigDomain,
     removeStaleFontsManifest,
+    reserveFreePort,
     resolveDomain,
 } from '../src/utils.js';
 
@@ -30,8 +31,8 @@ async function ipv6Available(): Promise<boolean> {
     });
 }
 
-// A random high base so parallel runs don't collide
-const base = () => 40000 + Math.floor(Math.random() * 20000);
+// Random, below the OS's ephemeral ports, and a different range in each test file
+const base = () => 12000 + Math.floor(Math.random() * 4000);
 
 afterEach(async () => {
     await Promise.all(servers.splice(0).map((s) => new Promise((r) => s.close(() => r(null)))));
@@ -70,6 +71,30 @@ describe('isPortFree / findFreePort', () => {
         await occupy(start, '127.0.0.1');
         await occupy(start + 1, '127.0.0.1');
         await expect(findFreePort(start, 2)).rejects.toThrow(/No free port/);
+    });
+});
+
+describe('reserveFreePort', () => {
+    it('keeps others off the port until it is released', async () => {
+        const start = base();
+        const held = await reserveFreePort(start);
+        expect(held.port).toBe(start);
+        expect(await isPortFree(start, '127.0.0.1')).toBe(true); // Vite can still bind it
+        expect(await findFreePort(start)).toBe(start + 1);
+
+        await held.release();
+        await held.release(); // safe to repeat
+        expect(await findFreePort(start)).toBe(start);
+    });
+
+    it('does not hold ports it skipped', async () => {
+        const start = base();
+        await occupy(start, '127.0.0.1');
+        const held = await reserveFreePort(start);
+        expect(held.port).toBe(start + 1);
+        await new Promise<void>((r) => { servers.pop()!.close(() => r()); });
+        expect(await findFreePort(start)).toBe(start);
+        await held.release();
     });
 });
 

@@ -1,3 +1,4 @@
+import { createSocket } from 'node:dgram';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { createServer as createNetServer, type Server } from 'node:net';
@@ -9,7 +10,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import vhosty from '../src/index.js';
 
 const NO_CONFIG = '/nonexistent/vhosty/config';
-const base = () => 40000 + Math.floor(Math.random() * 20000);
+// Random, below the OS's ephemeral ports, and a different range in each test file
+const base = () => 16000 + Math.floor(Math.random() * 4000);
 
 // fetch() can't override the Host header, so use node:http for these checks
 function get(port: number, path: string, headers: Record<string, string>): Promise<{ status: number; headers: Record<string, any> }> {
@@ -40,6 +42,14 @@ async function start(root: string, plugins: any[]): Promise<ViteDevServer> {
     cleanup.push(() => server.close());
     await server.listen();
     return server;
+}
+
+// Reservations are UDP binds, so a released one can be bound again
+async function expectUnreserved(port: number): Promise<void> {
+    await new Promise<void>((resolve, reject) => {
+        const socket = createSocket('udp4').once('error', reject);
+        socket.bind({ port, address: '127.0.0.1' }, () => socket.close(() => resolve()));
+    });
 }
 
 function callConfig(plugin: ReturnType<typeof vhosty>, env: { command: 'serve' | 'build'; isPreview?: boolean }, user = {}) {
@@ -128,6 +138,34 @@ describe('real Vite dev server', () => {
         expect(a.config.server.port).toBe(port);
         expect(b.config.server.port).toBe(port + 1);
         expect(b.config.server.origin).toBe(`https://${port + 1}.vhosty.link`);
+    });
+
+    it('frees the reservation once listening, and keeps its values in step on restart', async () => {
+        const port = base();
+        const server = await start(project(), [vhosty({ domain: 'vhosty.link', port, configPath: NO_CONFIG })]);
+        await expectUnreserved(port);
+
+        await server.restart();
+        const { port: bound } = server.httpServer!.address() as { port: number };
+        expect(server.config.server.port).toBe(bound);
+        expect(server.config.server.origin).toBe(`https://${bound}.vhosty.link`);
+        expect(server.config.server.hmr).toMatchObject({ host: `${bound}.vhosty.link` });
+        expect(server.config.server.allowedHosts).toContain(`${bound}.vhosty.link`);
+        await expectUnreserved(bound);
+    });
+
+    it('frees the reservation in middleware mode', async () => {
+        const port = base();
+        const server = await createServer({
+            root: project(),
+            configFile: false,
+            envFile: false,
+            logLevel: 'silent',
+            server: { middlewareMode: true },
+            plugins: [vhosty({ domain: 'vhosty.link', port, configPath: NO_CONFIG })],
+        });
+        cleanup.push(() => server.close());
+        await expectUnreserved(port);
     });
 
     it('leaves Vite alone without a domain', async () => {

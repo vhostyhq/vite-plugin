@@ -1,3 +1,4 @@
+import { createSocket } from 'node:dgram';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { homedir } from 'node:os';
@@ -18,19 +19,64 @@ export function isPortFree(port: number, host: string): Promise<boolean> {
     });
 }
 
+export interface PortReservation {
+    port: number;
+    release: () => Promise<void>;
+}
+
 /*
- * First port from `start` that's free on both 127.0.0.1 and ::1. Node 17+
- * often binds `localhost` to ::1 only, and Caddy dials `localhost`, so a
- * port in use on either address would route to the wrong app.
+ * Claims `port` against other copies of this plugin by binding the same number
+ * over UDP. That's atomic, doesn't get in the way of Vite's TCP bind, and the
+ * OS drops it if the process dies, so there are no stale locks to clean up.
+ * Returns undefined when it's already claimed.
  */
-export async function findFreePort(start: number, attempts = 100): Promise<number> {
+function claimPort(port: number): Promise<PortReservation['release'] | undefined> {
+    return new Promise((done) => {
+        const socket = createSocket('udp4');
+        let closed: Promise<void> | undefined;
+        const release = () => (closed ??= new Promise((r) => socket.close(() => r())));
+
+        socket.on('error', async (err: NodeJS.ErrnoException) => {
+            await release();
+            // Any other error means UDP isn't usable here: carry on unclaimed
+            done(err.code === 'EADDRINUSE' ? undefined : release);
+        });
+        socket.bind({ port, address: '127.0.0.1', exclusive: true }, () => done(release));
+        socket.unref();
+    });
+}
+
+/*
+ * Reserves the first port from `start` that's free on both 127.0.0.1 and ::1.
+ * Node 17+ often binds `localhost` to ::1 only, and Caddy dials `localhost`, so
+ * a port in use on either address would route to the wrong app.
+ *
+ * Hold the reservation until the server is listening. Claiming comes before
+ * probing, so a port is never probed while its holder is about to bind it.
+ */
+export async function reserveFreePort(start: number, attempts = 100): Promise<PortReservation> {
     for (let port = start; port < start + attempts; port++) {
-        if ((await isPortFree(port, '127.0.0.1')) && (await isPortFree(port, '::1'))) {
-            return port;
+        const release = await claimPort(port);
+
+        if (!release) {
+            continue;
         }
+
+        if ((await isPortFree(port, '127.0.0.1')) && (await isPortFree(port, '::1'))) {
+            return { port, release };
+        }
+
+        await release();
     }
 
     throw new Error(`[vhosty] No free port between ${start} and ${start + attempts - 1}`);
+}
+
+/* The port reserveFreePort() would pick, without holding on to it. */
+export async function findFreePort(start: number, attempts = 100): Promise<number> {
+    const { port, release } = await reserveFreePort(start, attempts);
+    await release();
+    return port;
 }
 
 /*
